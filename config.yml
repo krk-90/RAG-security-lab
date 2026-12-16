@@ -1,0 +1,20 @@
+models:
+  allam-2-7b:
+    attributes: [10, 100, "6K", "500K"]
+  meta-llama/llama-prompt-guard-2-22m:
+    attributes: [10, 100, "15K", "500K"]
+  meta-llama/llama-prompt-guard-2-86m:
+    attributes: [10, 100, "15K", "500K"]
+  openai/gpt-oss-120b:
+    attributes: [10, 100, "8K", "200K"]
+  openai/gpt-oss-20b:
+    attributes: [10, 100, "8K", "200K"]
+  openai/gpt-oss-safeguard-20b:
+    attributes: [3, 100, "2K", "200K"]
+  qwen/qwen3.8-27b:
+    attributes: []
+
+routing:
+  low: allam-2-7b
+  standard: openai/gpt-oss-20b
+  high: openai/gpt-oss-120b
