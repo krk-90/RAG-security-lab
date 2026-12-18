@@ -21,12 +21,12 @@ if __package__ in (None, ""):
 
 from DATABASE.client_opt import get_supabase_client
 from LLM_GATEWAY.hf_model import get_hf_embeddings
+from RAG.retrival import search_hybrid_rows
 
 load_dotenv()
 
 INGEST_LOG_PATH = os.environ.get("INGEST_LOG_PATH", "ingest_traces.jsonl")
 SUPABASE_TABLE = "documents"
-MATCH_RPC = "match_documents"
 
 class Ingestrace:
     def __init__(self,path:str,chunk_size:int,overlap:int):
@@ -198,17 +198,7 @@ def store_chunks(chunks, trace: Ingestrace):
 
 
 def search_documents(query: str, match_count: int = 5):
-    if not query.strip():
-        raise ValueError("Search query must not be empty.")
-    if match_count < 1:
-        raise ValueError("match_count must be at least 1.")
-
-    embedding = get_hf_embeddings().embed_query(query)
-    response = get_supabase_client().rpc(
-        MATCH_RPC,
-        {"query_embedding": embedding, "match_count": match_count},
-    ).execute()
-    return response.data
+    return search_hybrid_rows(query, match_count)
 
 
 def main():

@@ -18,6 +18,11 @@ alter table public.documents
 create index if not exists documents_embedding_hnsw_idx
     on public.documents using hnsw (embedding vector_cosine_ops);
 
+create index if not exists documents_content_fts_idx
+    on public.documents using gin (
+        to_tsvector('english', coalesce(content, ''))
+    );
+
 alter table public.documents enable row level security;
 
 drop policy if exists "Read own documents" on public.documents;
@@ -32,32 +37,76 @@ create policy "Insert own documents"
     to authenticated
     with check (auth.uid() = user_id);
 
-create or replace function public.match_documents(
+drop function if exists public.match_documents(vector, integer);
+drop function if exists public.hybrid_search_documents(text, vector, integer);
+
+create or replace function public.hybrid_search_candidates(
+    query_text text,
     query_embedding vector,
-    match_count integer default 5
+    candidate_count integer default 20
 )
 returns table (
     id bigint,
     content text,
     metadata jsonb,
-    similarity double precision
+    similarity double precision,
+    search_type text,
+    result_rank bigint
 )
 language sql
 stable
 security invoker
 set search_path = public, extensions
 as $function$
-    select
-        d.id,
-        d.content,
-        d.metadata,
-        1 - (d.embedding <=> query_embedding) as similarity
-    from public.documents as d
-    where d.embedding is not null
-    order by d.embedding <=> query_embedding
-    limit match_count;
+    with text_query as (
+        select websearch_to_tsquery('english', query_text) as value
+    ),
+    vector_search as (
+        select
+            d.id,
+            d.content,
+            d.metadata,
+            1 - (d.embedding <=> query_embedding) as similarity,
+            'vector'::text as search_type,
+            row_number() over (
+                order by d.embedding <=> query_embedding, d.id
+            ) as result_rank
+        from public.documents as d
+        where d.embedding is not null
+        order by d.embedding <=> query_embedding, d.id
+        limit greatest(candidate_count, 0)
+    ),
+    text_search as (
+        select
+            d.id,
+            d.content,
+            d.metadata,
+            null::double precision as similarity,
+            'text'::text as search_type,
+            row_number() over (
+                order by ts_rank_cd(
+                    to_tsvector('english', coalesce(d.content, '')),
+                    q.value
+                ) desc,
+                d.id
+            ) as result_rank
+        from public.documents as d
+        cross join text_query as q
+        where q.value <> ''::tsquery
+          and to_tsvector('english', coalesce(d.content, '')) @@ q.value
+        order by ts_rank_cd(
+            to_tsvector('english', coalesce(d.content, '')),
+            q.value
+        ) desc,
+        d.id
+        limit greatest(candidate_count, 0)
+    )
+    select * from vector_search
+    union all
+    select * from text_search
+    order by search_type, result_rank, id;
 $function$;
 
 grant select, insert on public.documents to authenticated, service_role;
-grant execute on function public.match_documents(vector, integer)
+grant execute on function public.hybrid_search_candidates(text, vector, integer)
     to authenticated, service_role;

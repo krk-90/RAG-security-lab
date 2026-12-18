@@ -159,6 +159,11 @@ ENV/
 env.bak/
 venv.bak/
 
+# Local Hugging Face model files and caches
+/models/
+/.cache/huggingface/
+/huggingface/
+
 # Conda environments
 conda-meta/
 

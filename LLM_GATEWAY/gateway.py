@@ -3,6 +3,9 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
+from langchain_groq import ChatGroq
+
+from _prompt import ANSWER_TOKEN_BUDGET
 
 Importance = Literal["low", "standard", "high"]
 IMPORTANCE_LEVELS = ("low", "standard", "high")
@@ -40,16 +43,23 @@ def get_model_for_importance(
     return load_gateway_config(config_path)["routing"][importance]
 
 
-def get_chat_model(importance: Importance):
+def get_chat_model(
+    importance: Importance,
+    *,
+    max_tokens: int = ANSWER_TOKEN_BUDGET,
+    temperature: float = 0.3,
+):
+    if max_tokens < 1:
+        raise ValueError("max_tokens must be at least 1.")
+
     api_key = os.environ.get("GROQ_API_KEY")
     if not api_key:
         raise RuntimeError("Set GROQ_API_KEY in the environment or .env file.")
 
-    from langchain_groq import ChatGroq
-
     return ChatGroq(
         model=get_model_for_importance(importance),
-        temperature=0.3,
+        max_tokens=max_tokens,
+        temperature=temperature,
         api_key=api_key,
         timeout=15,
         max_retries=2,
