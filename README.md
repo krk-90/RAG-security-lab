@@ -122,3 +122,58 @@ The tests cover model-tier routing and token limits, model-cache/offline selecti
 - **No search results:** Ingest documents first. Check that the selected Supabase key has access under the configured RLS policies.
 - **Embedding dimension errors:** Use the shared 384-dimensional model for all inserted vectors; do not mix it with vectors from another embedding model.
 - **Groq model errors:** Confirm the configured model ID is available to your Groq account and that `GROQ_API_KEY` is valid.
+
+
+## Web application (API + frontend)
+
+The repository now includes an authenticated FastAPI service and a React/Vite dashboard.
+
+### Backend
+
+```bash
+pip install -r app/backend/requirements.txt
+```
+
+Add these variables to the root `.env` (never commit real values):
+
+```dotenv
+SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
+GROQ_API_KEY=YOUR_GROQ_API_KEY
+CORS_ORIGINS=http://localhost:5173
+```
+
+The API requires the Supabase **anon/public key** and validates each user's access token. It forwards that JWT to PostgREST so RLS applies to document reads, writes, and retrieval. Do not use a service-role key in the API or frontend.
+
+Start the API from the repository root:
+
+```bash
+uvicorn app.backend.main:app --reload --port 8000
+```
+
+API docs: http://localhost:8000/docs
+
+### Frontend
+
+```bash
+cd app/frontend
+cp .env.example .env
+npm install
+npm run dev
+```
+
+Set `VITE_API_URL`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY` in `app/frontend/.env`. Only the Supabase anon key belongs in browser configuration. Keep Groq and any service-role credentials on the backend.
+
+### API routes
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| GET | `/api/health` | Health check |
+| GET | `/api/v1/me` | Authenticated identity |
+| GET | `/api/v1/documents` | Current user's document chunks |
+| POST | `/api/v1/documents/upload` | Validate, chunk, embed, and ingest a file |
+| POST | `/api/v1/chat` | User-scoped RAG chat |
+| GET | `/api/v1/security/overview` | API security controls |
+
+The dashboard includes sign-in/sign-up, overview, document management, RAG chat with retrieved source snippets, security controls, and planned attack-lab exercises. The security screen describes implemented controls; it is not a claim that penetration testing has been completed.
+
