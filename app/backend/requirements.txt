@@ -1,0 +1,17 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+slowapi>=0.1.9
+supabase>=2.10
+pydantic>=2.8
+python-dotenv>=1.0
+langchain-classic
+langchain-core
+langchain-groq
+langchain-community
+langchain-text-splitters
+sentence-transformers
+pyyaml
+pypdf
+unstructured[docx]
+openpyxl
