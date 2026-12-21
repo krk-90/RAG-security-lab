@@ -28,8 +28,9 @@ load_dotenv()
 INGEST_LOG_PATH = os.environ.get("INGEST_LOG_PATH", "ingest_traces.jsonl")
 SUPABASE_TABLE = "documents"
 
+
 class Ingestrace:
-    def __init__(self,path:str,chunk_size:int,overlap:int):
+    def __init__(self, path: str, chunk_size: int, overlap: int):
         self.run_id = f"ingest_{int(time.time())}"
         self.path = path
         self.chunk_size = chunk_size
@@ -40,13 +41,13 @@ class Ingestrace:
         self.errors = []
         self.chunk_stats = {}
 
-    def record_stage(self,name:str,latency_ms: float):
+    def record_stage(self, name: str, latency_ms: float):
         self.stages[name] = round(latency_ms, 2)
 
     def record_error(self, stage: str, source: str, error: Exception):
         self.errors.append({"stage": stage, "source": source, "error": str(error)})
         print(f"  [WARN] {stage} failed for {source}: {error}")
- 
+
     def finish_and_log(self, log_path: str = INGEST_LOG_PATH):
         self.total_latency_ms = round(sum(self.stages.values()), 2)
         record = {
@@ -67,17 +68,18 @@ class Ingestrace:
         return record
 
 
-class timed_stage: 
+class timed_stage:
     def __init__(self, trace: Ingestrace, name: str):
         self.trace = trace
         self.name = name
- 
+
     def __enter__(self):
         self._start = time.perf_counter()
         return self
- 
+
     def __exit__(self, *exc):
         self.trace.record_stage(self.name, (time.perf_counter() - self._start) * 1000)
+
 
 def load_docs(path: str, trace: Ingestrace):
     documents = []
@@ -95,7 +97,7 @@ def load_docs(path: str, trace: Ingestrace):
                 trace.counts[f"{label}_files_loaded"] = len(loaded)
             except Exception as e:
                 trace.record_error("load_docs", f"{path} ({label})", e)
- 
+
     elif not os.path.exists(path):
         raise FileNotFoundError(f"Input path does not exist: {path}")
 
@@ -105,7 +107,7 @@ def load_docs(path: str, trace: Ingestrace):
             trace.counts["pdf_files_loaded"] = len(documents)
         except Exception as e:
             trace.record_error("load_docs", path, e)
- 
+
     elif path.lower().endswith(".txt"):
         try:
             documents = TextLoader(path).load()
@@ -137,10 +139,11 @@ def load_docs(path: str, trace: Ingestrace):
 
     else:
         raise ValueError(f"unsupported file type: {path}.")
- 
+
     trace.counts["documents_loaded"] = len(documents)
     print(f"loaded {len(documents)} documents from {path}")
     return documents
+
 
 def chunk_documents(documents, trace: Ingestrace, chunk_size=800, over_lap=150):
     splitter = RecursiveCharacterTextSplitter(
@@ -148,7 +151,7 @@ def chunk_documents(documents, trace: Ingestrace, chunk_size=800, over_lap=150):
         chunk_overlap=over_lap,
     )
     chunks = splitter.split_documents(documents)
- 
+
     lengths = [len(c.page_content) for c in chunks]
     trace.counts["chunks_created"] = len(chunks)
     trace.chunk_stats = {
@@ -185,7 +188,7 @@ def store_chunks(chunks, trace: Ingestrace):
 
         stored_count = 0
         for offset in range(0, len(rows), 100):
-            batch = rows[offset:offset + 100]
+            batch = rows[offset : offset + 100]
             client.table(SUPABASE_TABLE).insert(batch).execute()
             stored_count += len(batch)
     except Exception as e:
@@ -209,7 +212,9 @@ def main():
     parser.add_argument("--chunk-size", type=int, default=800)
     parser.add_argument("--overlap", type=int, default=150)
     parser.add_argument("--top-k", type=int, default=5, help="Number of search matches")
-    parser.add_argument("--log-path", default=INGEST_LOG_PATH, help="Where to write ingest trace JSONL")
+    parser.add_argument(
+        "--log-path", default=INGEST_LOG_PATH, help="Where to write ingest trace JSONL"
+    )
     args = parser.parse_args()
 
     if args.query is not None:
@@ -232,8 +237,10 @@ def main():
 
     print("\n--- ingestion trace ---")
     print(json.dumps(record, indent=2))
-    print(f"\ningestion completed in {record['total_latency_ms']} ms "
-          f"({'with errors' if record['errors'] else 'no errors'}).")
+    print(
+        f"\ningestion completed in {record['total_latency_ms']} ms "
+        f"({'with errors' if record['errors'] else 'no errors'})."
+    )
 
 
 if __name__ == "__main__":

@@ -38,6 +38,7 @@ load_dotenv()
 
 QUERY_LOG_PATH = os.environ.get("QUERY_LOG_PATH", "query_traces.jsonl")
 
+
 class StageTimingCallback(BaseCallbackHandler):
     def __init__(self):
         self.timings = {}
@@ -50,25 +51,29 @@ class StageTimingCallback(BaseCallbackHandler):
         }
         self.token_usage_by_model: dict[str, dict[str, int]] = {}
         self._has_token_usage = False
- 
+
     def on_retriever_start(self, serialized, query, **kwargs):
         self._retriever_start = time.perf_counter()
- 
+
     def on_retriever_end(self, documents, **kwargs):
         if self._retriever_start is not None:
-            self.timings["retrieval_ms"] = round((time.perf_counter() - self._retriever_start) * 1000, 2)
- 
+            self.timings["retrieval_ms"] = round(
+                (time.perf_counter() - self._retriever_start) * 1000, 2
+            )
+
     # Chat models emit on_chat_model_start rather than on_llm_start
     def on_chat_model_start(self, serialized, messages, **kwargs):
         self._llm_start = time.perf_counter()
- 
+
     def on_llm_start(self, serialized, prompts, **kwargs):
         self._llm_start = time.perf_counter()
- 
+
     def on_llm_end(self, response, **kwargs):
         if self._llm_start is not None:
-            self.timings["generation_ms"] = round((time.perf_counter() - self._llm_start) * 1000, 2)
- 
+            self.timings["generation_ms"] = round(
+                (time.perf_counter() - self._llm_start) * 1000, 2
+            )
+
         llm_output = response.llm_output
         if not isinstance(llm_output, dict):
             return
@@ -123,7 +128,7 @@ def score_groundedness(answer: str, context_docs: list) -> float:
     source_marker = "from your resource"
     source_start = lowered_answer.find(source_marker)
     if source_start >= 0:
-        answer = answer[source_start + len(source_marker):].strip("*# \t\r\n:")
+        answer = answer[source_start + len(source_marker) :].strip("*# \t\r\n:")
 
     context_words = set()
     for d in context_docs:
@@ -132,7 +137,7 @@ def score_groundedness(answer: str, context_docs: list) -> float:
     if not answer_words:
         return 0.0
     return round(len(answer_words & context_words) / len(answer_words), 3)
- 
+
 
 def get_rag_chain(
     k: int = 4,
@@ -146,8 +151,9 @@ def get_rag_chain(
     retriever = SupabaseRetriever(k=k)
 
     combine_docs_chain = create_stuff_documents_chain(llm_model, RAG_PROMPT)
-    rag_chain = create_retrieval_chain(retriever,combine_docs_chain)
+    rag_chain = create_retrieval_chain(retriever, combine_docs_chain)
     return rag_chain
+
 
 def ask(
     rag_chain,
@@ -159,13 +165,13 @@ def ask(
     callback = StageTimingCallback()
     started_at = datetime.now(timezone.utc).isoformat()
     total_start = time.perf_counter()
- 
+
     result = rag_chain.invoke({"input": query}, config={"callbacks": [callback]})
- 
+
     total_ms = round((time.perf_counter() - total_start) * 1000, 2)
     answer = result["answer"]
     context_docs = result.get("context", [])
- 
+
     retrieved = [
         {
             "source": doc.metadata.get("source", "unknown"),
@@ -174,7 +180,7 @@ def ask(
         }
         for doc in context_docs
     ]
- 
+
     trace = {
         "query": query,
         "answer": answer,
@@ -196,18 +202,18 @@ def ask(
         "timings_ms": {
             **callback.timings,
             "total_ms": total_ms,
-            "unaccounted_ms": round(
-                total_ms - sum(callback.timings.values()), 2
-            ) if callback.timings else total_ms,
+            "unaccounted_ms": round(total_ms - sum(callback.timings.values()), 2)
+            if callback.timings
+            else total_ms,
         },
     }
- 
+
     with open(log_path, "a") as f:
         f.write(json.dumps(trace) + "\n")
- 
+
     return trace
- 
- 
+
+
 def print_trace(trace: dict):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="backslashreplace")
@@ -230,11 +236,13 @@ def print_trace(trace: dict):
         print(f"  - {c['source']}{page_info}: {c['snippet']!r}...")
     print(f"\ngroundedness: {trace['groundedness']}")
     print(f"timings: {trace['timings_ms']}")
- 
- 
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--query", help="Single question to ask. Omit for interactive mode.")
+    parser.add_argument(
+        "--query", help="Single question to ask. Omit for interactive mode."
+    )
     parser.add_argument("--k", type=int, default=4, help="number of chunks to retrieve")
     parser.add_argument("--log-path", default=QUERY_LOG_PATH)
     parser.add_argument(
@@ -243,7 +251,7 @@ def main():
         help="importance tier for --query; interactive mode asks for each query",
     )
     args = parser.parse_args()
- 
+
     if args.query:
         if args.importance is None:
             parser.error("--importance is required when using --query.")
@@ -256,7 +264,7 @@ def main():
         )
         print_trace(trace)
         return
- 
+
     if args.importance is not None:
         parser.error("--importance is only accepted with --query.")
 
@@ -268,7 +276,9 @@ def main():
                 continue
             importance = input("Importance [low/standard/high]: ").strip().lower()
             if importance not in IMPORTANCE_LEVELS:
-                print(f"Invalid importance. Choose one of: {', '.join(IMPORTANCE_LEVELS)}.\n")
+                print(
+                    f"Invalid importance. Choose one of: {', '.join(IMPORTANCE_LEVELS)}.\n"
+                )
                 continue
             rag_chain = get_rag_chain(
                 k=args.k,
@@ -281,10 +291,12 @@ def main():
                 importance=importance,
             )
             print(f"A: {trace['answer']}")
-            print(f"   (groundedness={trace['groundedness']}, "
-                  f"importance={trace['importance']}, model={trace['model']}, "
-                  f"retrieval={trace['timings_ms'].get('retrieval_ms')}ms, "
-                  f"generation={trace['timings_ms'].get('generation_ms')}ms)\n")
+            print(
+                f"   (groundedness={trace['groundedness']}, "
+                f"importance={trace['importance']}, model={trace['model']}, "
+                f"retrieval={trace['timings_ms'].get('retrieval_ms')}ms, "
+                f"generation={trace['timings_ms'].get('generation_ms')}ms)\n"
+            )
             print(
                 f"   context tokens="
                 f"{trace['context_tokens_local_tokenizer']}/"
@@ -294,7 +306,7 @@ def main():
         except KeyboardInterrupt:
             print("\nexiting.")
             break
- 
- 
+
+
 if __name__ == "__main__":
     main()

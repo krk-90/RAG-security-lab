@@ -38,9 +38,7 @@ class GenerationOutputTests(unittest.TestCase):
         self.assertIn("retrieval model: allam-2-7b", output.getvalue())
         self.assertIn("routed model: openai/gpt-oss-20b", output.getvalue())
         self.assertIn("Answer: SQL means Structured Query Language.", output.getvalue())
-        self.assertIn(
-            "Diagnostics (not part of the answer)", output.getvalue()
-        )
+        self.assertIn("Diagnostics (not part of the answer)", output.getvalue())
 
     def test_callback_reports_provider_token_usage_by_model(self):
         callback = StageTimingCallback()

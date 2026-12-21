@@ -48,10 +48,13 @@ class RetrievalPromptTests(unittest.TestCase):
             tokenizer=tokenizer,
         )
 
-        self.assertEqual([document.page_content for document in fitted], [
-            "one two three",
-            "four",
-        ])
+        self.assertEqual(
+            [document.page_content for document in fitted],
+            [
+                "one two three",
+                "four",
+            ],
+        )
         self.assertTrue(fitted[1].metadata["context_truncated"])
         self.assertEqual(
             count_context_tokens(fitted, tokenizer=tokenizer),

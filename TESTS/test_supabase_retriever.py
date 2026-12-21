@@ -14,7 +14,9 @@ class SupabaseRetrieverTests(unittest.TestCase):
         embeddings = Mock()
         embeddings.embed_query.return_value = [0.25] * 384
         tokenizer = Mock()
-        tokenizer.encode.side_effect = lambda text, add_special_tokens=False: text.split()
+        tokenizer.encode.side_effect = lambda text, add_special_tokens=False: (
+            text.split()
+        )
         tokenizer.decode.side_effect = lambda token_ids, skip_special_tokens=True: (
             " ".join(token_ids)
         )
@@ -46,7 +48,7 @@ class SupabaseRetrieverTests(unittest.TestCase):
                 "similarity": None,
                 "search_type": "text",
                 "result_rank": 1,
-            }
+            },
         ]
         client = Mock()
         client.rpc.return_value.execute.return_value = response

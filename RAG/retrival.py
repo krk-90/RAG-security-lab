@@ -127,14 +127,18 @@ def search_hybrid_rows(
     rewritten_query = rewrite_retrieval_query(query, callbacks=callbacks)
     candidate_count = max(match_count * 4, 20)
     embedding = get_hf_embeddings().embed_query(rewritten_query)
-    response = get_supabase_client().rpc(
-        HYBRID_CANDIDATES_RPC,
-        {
-            "query_text": rewritten_query,
-            "query_embedding": embedding,
-            "candidate_count": candidate_count,
-        },
-    ).execute()
+    response = (
+        get_supabase_client()
+        .rpc(
+            HYBRID_CANDIDATES_RPC,
+            {
+                "query_text": rewritten_query,
+                "query_embedding": embedding,
+                "candidate_count": candidate_count,
+            },
+        )
+        .execute()
+    )
     return reciprocal_rank_fusion(response.data, top_k=match_count)
 
 
