@@ -44,7 +44,7 @@ def auth_context(request: Request) -> tuple[dict, Client]:
     if not header.startswith("Bearer "): raise HTTPException(401, "Bearer token required.")
     token = header[7:].strip()
     url = os.getenv("SUPABASE_URL")
-    key = os.getenv("SUPABASE_ANON_KEY") or os.getenv("SUPABASE_KEY")
+    key = os.getenv("SUPABASE_ANON_KEY")
     if not url or not key: raise HTTPException(503, "Supabase URL and anon key are required.")
     try:
         client = create_client(url, key)
