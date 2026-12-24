@@ -14,6 +14,7 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 from supabase import Client, create_client
+from security.auth.outh import require_verified_email
 from langchain_classic.chains import create_retrieval_chain
 from langchain_classic.chains.combine_documents import create_stuff_documents_chain
 from LLM_GATEWAY.gateway import IMPORTANCE_LEVELS, get_chat_model
@@ -44,14 +45,20 @@ def auth_context(request: Request) -> tuple[dict, Client]:
     if not header.startswith("Bearer "): raise HTTPException(401, "Bearer token required.")
     token = header[7:].strip()
     url = os.getenv("SUPABASE_URL")
-    key = os.getenv("SUPABASE_ANON_KEY")
+    # Accept the documented server setting and the explicit anon-key alias.
+    key = os.getenv("SUPABASE_ANON_KEY") or os.getenv("SUPABASE_KEY")
     if not url or not key: raise HTTPException(503, "Supabase URL and anon key are required.")
     try:
         client = create_client(url, key)
         user = client.auth.get_user(token).user
         if not user or not user.id: raise ValueError("No user")
+        # Enforce verification centrally so every endpoint using current_user
+        # or user_db applies the same gate.
+        require_verified_email(user)
         client.postgrest.auth(token)
-        return {"id": str(user.id), "email": getattr(user, "email", None)}, client
+        return {"id": str(user.id), "email": getattr(user, "email", None), "email_verified": True}, client
+    except HTTPException:
+        raise
     except Exception: raise HTTPException(401, "Invalid or expired Supabase access token.")
 
 def current_user(ctx: Annotated[tuple[dict, Client], Depends(auth_context)]) -> dict: return ctx[0]
