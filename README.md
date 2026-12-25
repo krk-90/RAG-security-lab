@@ -99,6 +99,8 @@ Open `http://localhost:5173`, create an account, confirm the Supabase verificati
 
 For API details and example request bodies, see [`API.md`](API.md). For the experiment method and caveats, see [`SECURITY.md`](SECURITY.md).
 
+For the root Docker image and Render Blueprint, follow [`DEPLOYMENT.md`](DEPLOYMENT.md).
+
 ## Retrieval and model notes
 
 - Embeddings use `sentence-transformers/all-MiniLM-L6-v2`, normalized to 384 dimensions.
@@ -126,5 +128,6 @@ The frontend package does not currently define a lint script. Python tests mock 
 - [`AUDIT.md`](AUDIT.md) — activity and chat data, event coverage, retention, and integrity limits.
 - [`DESIGN.md`](DESIGN.md) — system architecture, data flow, UI structure, and decisions.
 - [`API.md`](API.md) — endpoints, authentication, limits, and payloads.
+- [`DEPLOYMENT.md`](DEPLOYMENT.md) — Docker image and Render deployment steps.
 - [`TESTING.md`](TESTING.md) — automated checks and manual verification guide.
 - [`app/backend/README.md`](app/backend/README.md) — backend-specific setup.

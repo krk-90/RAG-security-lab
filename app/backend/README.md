@@ -1,6 +1,7 @@
 # RAG Security Lab API
 
 FastAPI service for the RAG Security Lab. The full endpoint reference is in [`../../API.md`](../../API.md); security assumptions and gaps are in [`../../SECURITY.md`](../../SECURITY.md).
+For the combined Docker image and Render Blueprint, see [`../../DEPLOYMENT.md`](../../DEPLOYMENT.md).
 
 ## Install and configure
 
