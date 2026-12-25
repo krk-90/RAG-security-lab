@@ -29,8 +29,19 @@ The current suite covers:
 - Shared hybrid search for ingestion (`test_ingest_search.py`).
 - Supabase result conversion into LangChain documents (`test_supabase_retriever.py`).
 - Output trace model/usage reporting and groundedness section selection (`test_generation_output.py`).
+- Offline RAG retrieval/groundedness evaluation, input validation, aggregation, and CLI output (`test_evaluation.py`).
 
 These tests do not prove that Supabase RLS, Groq behavior, file extraction, API authentication, or deployed CORS/rate limits are correct. Most external calls are mocked.
+
+## Offline RAG evaluation
+
+See [`evaluation/README.md`](evaluation/README.md) for the versioned JSONL dataset and prediction formats, the synthetic sample, metric definitions, and opt-in live mode. A repeatable offline example is:
+
+```powershell
+python -m evaluation.run --dataset evaluation/sample.jsonl --predictions evaluation/sample-predictions.jsonl --output evaluation/report.json
+```
+
+This sample is illustrative only and does not measure production quality.
 
 ## Local integration checklist
 

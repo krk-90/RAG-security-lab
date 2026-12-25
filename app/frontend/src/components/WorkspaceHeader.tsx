@@ -6,6 +6,7 @@ const descriptions: Record<WorkspacePage, string> = {
   Documents: "Manage the files indexed in your private knowledge base.",
   "RAG Chat": "Ask questions and return to saved conversations.",
   Security: "Review active defensive controls and experiments.",
+  Evaluation: "Measure retrieval, answer behavior, and security outcomes.",
   Activity: "Review document and chat events for your account.",
 };
 

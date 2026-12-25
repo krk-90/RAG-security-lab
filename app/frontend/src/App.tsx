@@ -2,6 +2,7 @@
 import { createClient } from "@supabase/supabase-js";
 import {
   Activity,
+  FlaskConical,
   FileText,
   LayoutDashboard,
   MessageSquare,
@@ -11,7 +12,7 @@ import AuthGate from "./components/AuthGate";
 import WorkspaceHeader from "./components/WorkspaceHeader";
 import WorkspaceSidebar, { type WorkspaceNavItem, type WorkspacePage } from "./components/WorkspaceSidebar";
 import type { DocumentItem } from "./components/WorkspaceUI";
-import { ActivityView, ChatView, DocumentsView, OverviewView, SecurityView, type ActivityEvent, type ChatSession, type RagMessage, type SecurityControl, type SecurityExperimentKey, type SecurityExperimentResult } from "./components/WorkspaceViews";
+import { ActivityView, ChatView, DocumentsView, EvaluationView, OverviewView, SecurityView, type ActivityEvent, type ChatSession, type RagMessage, type SecurityControl, type SecurityExperimentKey, type SecurityExperimentResult } from "./components/WorkspaceViews";
 
 const API = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 const supabase =
@@ -76,7 +77,8 @@ export default function App() {
       throw error;
     }
     setApiState("online");
-    const body = await response.json().catch(() => ({}));
+    const contentType = response.headers.get("content-type") || "";
+    const body = contentType.includes("application/json") ? await response.json().catch(() => ({})) : await response.text();
     if (!response.ok) throw new Error(body.detail || "API request failed");
     return body;
   }
@@ -311,6 +313,7 @@ export default function App() {
     { name: "Documents", icon: FileText },
     { name: "RAG Chat", icon: MessageSquare },
     { name: "Security", icon: Shield },
+    { name: "Evaluation", icon: FlaskConical },
     { name: "Activity", icon: Activity },
   ];
 
@@ -327,6 +330,7 @@ export default function App() {
           {page === "Documents" && <DocumentsView docs={docs} chunkCount={chunkCount} deletingId={deletingId} onDeleteDocument={deleteDocument} />}
           {page === "RAG Chat" && <ChatView messages={messages} busy={busy} query={query} importance={importance} sessions={sessions} sessionId={sessionId} onQueryChange={setQuery} onImportanceChange={setImportance} onAsk={ask} onNewChat={newChat} onOpenChat={openChat} onDeleteChat={deleteChat} />}
           {page === "Security" && <SecurityView controls={controls} results={experimentResults} running={runningExperiment} documentId={otherDocumentId} onDocumentIdChange={setOtherDocumentId} onRun={runExperiment} />}
+          {page === "Evaluation" && <EvaluationView api={api} />}
           {page === "Activity" && <ActivityView activity={activity} />}
           <footer>RAG Security Lab · Private workspace · AI security experimentation</footer>
         </section>

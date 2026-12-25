@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import { LogOut, ShieldCheck } from "lucide-react";
 
-export type WorkspacePage = "Overview" | "Documents" | "RAG Chat" | "Security" | "Activity";
+export type WorkspacePage = "Overview" | "Documents" | "RAG Chat" | "Security" | "Evaluation" | "Activity";
 export type WorkspaceNavItem = { name: WorkspacePage; icon: LucideIcon };
 
 type WorkspaceSidebarProps = {

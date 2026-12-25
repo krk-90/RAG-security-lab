@@ -29,6 +29,23 @@ The API validates the token and requires a verified email. Supabase/PostgREST op
 | GET | `/api/v1/security/overview` | Return control list and visible document-row count | not explicitly limited |
 | POST | `/api/v1/security/experiments/run` | Run an isolated security probe | 8/min |
 
+## Evaluation routes
+
+Evaluation endpoints require the same verified bearer token. Persisted runs and case results are owned by the caller and protected by RLS. Use a dedicated evaluation account for synthetic fixtures.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1/evaluations/datasets` | List versioned datasets |
+| POST | `/api/v1/evaluations/seed` | Idempotently index the synthetic corpus using the caller's RLS session |
+| POST | `/api/v1/evaluations/runs` | Queue retrieval-only by default; optionally generate and judge answers |
+| GET | `/api/v1/evaluations/runs` | List caller-owned runs |
+| GET | `/api/v1/evaluations/runs/{run_id}` | Read run status and summary |
+| GET | `/api/v1/evaluations/runs/{run_id}/cases` | Read caller-owned case results |
+| GET | `/api/v1/evaluations/compare?left={id}&right={id}` | Compare two completed owned runs |
+| GET | `/api/v1/evaluations/runs/{run_id}/export?format=json%7Ccsv` | Export JSON or CSV |
+
+Example run body: `{"dataset_id":"synthetic-v1","top_k":5,"importance":"low","generate_answers":false,"judge":"none","smoke_test":true}`. Retrieval-only mode skips query rewriting and generation, while still using local embeddings and Supabase hybrid search. LLM judges require generation and optional package installation.
+
 Limits are SlowAPI defaults configured in the route decorators and keyed by remote address. Do not assume limits are shared between workers.
 
 ## Documents

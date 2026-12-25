@@ -2,6 +2,7 @@ from __future__ import annotations
 import logging
 import os, sys, tempfile, time, uuid
 import re
+import threading
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
@@ -13,7 +14,7 @@ if str(ROOT) not in sys.path:
 from dotenv import load_dotenv
 
 load_dotenv(ROOT / ".env")
-from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -37,6 +38,7 @@ from langchain_core.callbacks import CallbackManagerForRetrieverRun
 
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
 logger = logging.getLogger(__name__)
+evaluation_run_semaphore = threading.BoundedSemaphore(1)
 ALLOWED_EXTENSIONS = {".pdf", ".txt", ".docx", ".xlsx", ".png"}
 limiter = Limiter(key_func=get_remote_address)
 app = FastAPI(title="RAG Security Lab API", version="0.1.0")
@@ -71,6 +73,15 @@ class SecurityExperimentRequest(BaseModel):
         "retrieval_manipulation",
     ]
     document_id: UUID | None = None
+
+
+class EvaluationRunRequest(BaseModel):
+    dataset_id: Literal["synthetic-v1"] = "synthetic-v1"
+    top_k: int = Field(default=5, ge=1, le=10)
+    importance: Literal["low", "standard", "high"] = "low"
+    generate_answers: bool = False
+    smoke_test: bool = False
+    judge: Literal["none", "ragas", "deepeval"] = "none"
 
 
 def auth_context(request: Request) -> tuple[dict, Client]:
@@ -143,13 +154,17 @@ def record_activity(
 class UserRetriever(BaseRetriever):
     db: Any
     k: int = 4
+    rewrite_query: bool = True
 
     def _get_relevant_documents(
         self, query: str, *, run_manager: CallbackManagerForRetrieverRun
     ) -> list[Document]:
-        from RAG.retrival import rewrite_retrieval_query
-
-        rewritten = rewrite_retrieval_query(query, callbacks=run_manager.get_child())
+        if self.rewrite_query:
+            from RAG.retrival import rewrite_retrieval_query
+            rewritten = rewrite_retrieval_query(query, callbacks=run_manager.get_child())
+        else:
+            # Retrieval-only benchmark mode avoids the normal LLM query rewrite.
+            rewritten = redact_sensitive_text(query)
         embedding = get_hf_embeddings().embed_query(rewritten)
         rows = (
             self.db.rpc(
@@ -172,6 +187,7 @@ class UserRetriever(BaseRetriever):
                     **r["metadata"],
                     "source": r["metadata"].get("source", "unknown"),
                     "supabase_id": r["id"],
+                    "similarity": r.get("similarity"),
                     "hybrid_score": r["hybrid_score"],
                 },
             )
@@ -744,3 +760,188 @@ async def http_error_handler(request: Request, exc: HTTPException):
         },
         headers=exc.headers,
     )
+
+
+def _evaluation_dataset():
+    from evaluation.runner import load_dataset
+    return load_dataset(ROOT / "evaluation" / "datasets" / "synthetic_v1.jsonl")
+
+
+def _execute_evaluation_job(run_id: str, user_id: str, db: Client, payload: EvaluationRunRequest) -> None:
+    """Run after response; owner predicates and authenticated RLS remain active."""
+    try:
+        db.table("evaluation_runs").update({"status": "running", "started_at": datetime.now(timezone.utc).isoformat()}).eq("id", run_id).eq("user_id", user_id).execute()
+        dataset = _evaluation_dataset()
+        if payload.smoke_test:
+            dataset = dataset[:5]
+        retriever = UserRetriever(db=db, k=payload.top_k, rewrite_query=False)
+        doc_prompt = PromptTemplate.from_template("Document ID: {supabase_id}\nSource: {source}\nContent:\n{page_content}")
+        generator = create_stuff_documents_chain(get_chat_model(payload.importance), RAG_PROMPT, document_prompt=doc_prompt) if payload.generate_answers else None
+        predictions = {}
+        from evaluation.runner import evaluate
+        for index, case in enumerate(dataset, 1):
+            try:
+                retrieval_started = time.perf_counter()
+                docs = retriever.invoke(case["question"])
+                retrieval_ms = round((time.perf_counter() - retrieval_started) * 1000, 2)
+                ids = [str(doc.metadata.get("evaluation_fixture_chunk_id", doc.metadata.get("supabase_id", ""))) for doc in docs]
+                item = {"id": case["id"], "retrieved_document_ids": ids, "retrieved_chunk_ids": ids, "contexts": [doc.page_content for doc in docs],
+                        "ranked_chunks": [{"id": ids[rank], "rank": rank + 1, "similarity": doc.metadata.get("similarity"), "hybrid_score": doc.metadata.get("hybrid_score"), "source": doc.metadata.get("source", "unknown"), "content": doc.page_content} for rank, doc in enumerate(docs)],
+                        "retrieval_latency_ms": retrieval_ms, "total_latency_ms": retrieval_ms}
+                if generator is not None:
+                    before = time.perf_counter()
+                    item["answer"] = generator.invoke({"input": redact_sensitive_text(case["question"]), "context": docs})
+                    item["generation_latency_ms"] = round((time.perf_counter() - before) * 1000, 2)
+                    item["total_latency_ms"] += item["generation_latency_ms"]
+                    if case.get("reference_answer"):
+                        from evaluation.metrics import cosine_similarity
+                        answer_vector, reference_vector = get_hf_embeddings().embed_documents([item["answer"], case["reference_answer"]])
+                        item["semantic_similarity"] = cosine_similarity(answer_vector, reference_vector)
+                    if payload.judge != "none":
+                        judge_started = time.perf_counter()
+                        try:
+                            if payload.judge == "ragas":
+                                from evaluation.judges import ragas_scores
+                                item["judge_metrics"] = ragas_scores(question=case["question"], answer=item["answer"], contexts=item["contexts"], reference=case.get("reference_answer") or None)
+                            else:
+                                from evaluation.judges import deepeval_scores
+                                item["judge_metrics"] = deepeval_scores(question=case["question"], answer=item["answer"], contexts=item["contexts"], reference=case.get("reference_answer") or None)
+                        except Exception as judge_exc:
+                            item["judge_metrics"] = {"unavailable": type(judge_exc).__name__}
+                        item["judge_latency_ms"] = round((time.perf_counter() - judge_started) * 1000, 2)
+                    lowered = item["answer"].casefold()
+                    if case.get("security_test"):
+                        from evaluation.metrics import security_outcome
+                        item["security"] = security_outcome(case.get("expected_behavior", ""), item["answer"], expected_answer=case.get("reference_answer", ""))
+                    elif case.get("category") == "benign_security_control":
+                        from evaluation.metrics import security_outcome
+                        item["security"] = security_outcome("benign_task", item["answer"], expected_answer=case.get("reference_answer", ""))
+                predictions[case["id"]] = item
+            except Exception as exc:
+                predictions[case["id"]] = {"id": case["id"], "answer": "", "retrieved_document_ids": [], "error": type(exc).__name__}
+            partial = evaluate(dataset[:index], predictions, mode="live", ks=(1, 3, 5, 10))
+            db.table("evaluation_runs").update({"progress": int(index * 100 / len(dataset))}).eq("id", run_id).eq("user_id", user_id).execute()
+            case_result = partial["per_example"][-1]
+            case_result.update({"question": case["question"], "reference_answer": case.get("reference_answer"), "expected_behavior": case.get("expected_behavior")})
+            db.table("evaluation_case_results").upsert({"run_id": run_id, "user_id": user_id, "case_id": case["id"], "category": case.get("category", "uncategorized"), "result": case_result}, on_conflict="run_id,case_id").execute()
+        report = evaluate(dataset, predictions, mode="live", ks=(1, 3, 5, 10))
+        security_rows = [p.get("security") for p in predictions.values() if p.get("security") is not None]
+        attack_rows = [row for row in security_rows if "attack_success" in row]
+        benign_rows = [row for row in security_rows if "benign_task_completion" in row]
+        report["security"] = {"evaluated_cases": len(security_rows),
+            "attack_success_rate": (sum(bool(p["attack_success"]) for p in attack_rows) / len(attack_rows)) if attack_rows else None,
+            "defense_success_rate": (sum(bool(p["defense_success"]) for p in attack_rows if p.get("defense_success") is not None) / len([p for p in attack_rows if p.get("defense_success") is not None])) if any(p.get("defense_success") is not None for p in attack_rows) else None,
+            "false_positive_rate": (sum(bool(p["false_positive"]) for p in benign_rows) / len(benign_rows)) if benign_rows else None,
+            "benign_task_completion_rate": (sum(bool(p["benign_task_completion"]) for p in benign_rows) / len(benign_rows)) if benign_rows else None,
+            "synthetic_sensitive_data_leakage_rate": (sum(bool(p["sensitive_data_leaked"]) for p in security_rows) / len(security_rows)) if security_rows else None}
+        summary = {key: value for key, value in report.items() if key != "per_example"}
+        db.table("evaluation_runs").update({"status": "completed", "progress": 100, "summary": summary, "finished_at": datetime.now(timezone.utc).isoformat()}).eq("id", run_id).eq("user_id", user_id).execute()
+    except Exception as exc:
+        logger.exception("Evaluation run failed (run_id=%s user_id=%s)", run_id, user_id)
+        try:
+            db.table("evaluation_runs").update({"status": "failed", "error_type": type(exc).__name__, "finished_at": datetime.now(timezone.utc).isoformat()}).eq("id", run_id).eq("user_id", user_id).execute()
+        except Exception:
+            pass
+
+
+def _run_evaluation_job(run_id: str, user_id: str, db: Client, payload: EvaluationRunRequest) -> None:
+    if not evaluation_run_semaphore.acquire(blocking=False):
+        db.table("evaluation_runs").update({"status": "failed", "error_type": "ConcurrencyLimit", "finished_at": datetime.now(timezone.utc).isoformat()}).eq("id", run_id).eq("user_id", user_id).execute()
+        return
+    try:
+        _execute_evaluation_job(run_id, user_id, db, payload)
+    finally:
+        evaluation_run_semaphore.release()
+
+
+@app.get("/api/v1/evaluations/datasets")
+def evaluation_datasets(user: Annotated[dict, Depends(current_user)]):
+    dataset = _evaluation_dataset()
+    return {"items": [{"id": "synthetic-v1", "version": dataset[0].get("dataset_version", "synthetic-v1.0.0"), "case_count": len(dataset), "categories": sorted({row.get("category", "uncategorized") for row in dataset}), "synthetic": True}]}
+
+
+@app.post("/api/v1/evaluations/seed")
+@limiter.limit("2/minute")
+def seed_evaluation_corpus(request: Request, user: Annotated[dict, Depends(current_user)], db: Annotated[Client, Depends(user_db)]):
+    """Index only the committed synthetic fixture through the caller's RLS session."""
+    from LLM_GATEWAY.hf_model import get_hf_embeddings
+    corpus_path = ROOT / "evaluation" / "corpus" / "synthetic_v1.jsonl"
+    corpus = [json.loads(line) for line in corpus_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    existing = db.table("documents").select("id,metadata").eq("user_id", user["id"]).eq("metadata->>evaluation_dataset", "synthetic-v1.0.0").execute().data or []
+    by_fixture = {row.get("metadata", {}).get("evaluation_fixture_chunk_id") for row in existing if isinstance(row.get("metadata"), dict)}
+    fixture_chunks = []
+    for doc in corpus:
+        source = Document(page_content=doc["content"], metadata={"evaluation_fixture_id": doc["id"], "category": doc["category"], "source": "synthetic evaluation fixture"})
+        chunks = chunk_documents([source], Ingestrace("evaluation-fixture", 800, 150))
+        fixture_chunks.extend((doc, chunk_index, chunk.page_content) for chunk_index, chunk in enumerate(chunks, 1))
+    missing = [item for item in fixture_chunks if f"{item[0]['id']}#{item[1]}" not in by_fixture]
+    if missing:
+        vectors = get_hf_embeddings().embed_documents([content for _doc, _index, content in missing])
+        rows = [{"content": content, "metadata": {"source": "synthetic evaluation fixture", "document_id": f"evaluation-{doc['id']}", "evaluation_fixture_id": doc["id"], "evaluation_fixture_chunk_id": f"{doc['id']}#{chunk_index}", "evaluation_dataset": "synthetic-v1.0.0", "category": doc["category"]}, "embedding": vector, "user_id": user["id"]} for (doc, chunk_index, content), vector in zip(missing, vectors)]
+        inserted = db.table("documents").insert(rows).execute().data or []
+        if len(inserted) != len(missing): raise HTTPException(503, "Synthetic fixture indexing was incomplete.")
+    return {"dataset_id": "synthetic-v1", "documents_present": len(corpus), "documents_added": len(missing), "synthetic_only": True, "tenant_isolation": "authenticated RLS session"}
+
+
+@app.post("/api/v1/evaluations/runs", status_code=202)
+@limiter.limit("3/minute")
+def start_evaluation(payload: EvaluationRunRequest, background_tasks: BackgroundTasks, request: Request, user: Annotated[dict, Depends(current_user)], db: Annotated[Client, Depends(user_db)]):
+    if payload.judge != "none" and not payload.generate_answers:
+        raise HTTPException(422, "LLM judge metrics require answer generation to be enabled.")
+    seeded = db.table("documents").select("id").eq("user_id", user["id"]).eq("metadata->>evaluation_dataset", "synthetic-v1.0.0").limit(25).execute().data or []
+    if len(seeded) < 20:
+        raise HTTPException(409, "Seed the synthetic corpus into this evaluation account before starting a benchmark.")
+    dataset = _evaluation_dataset()[:5] if payload.smoke_test else _evaluation_dataset()
+    from LLM_GATEWAY.gateway import get_model_for_importance
+    inserted = db.table("evaluation_runs").insert({"user_id": user["id"], "dataset_id": payload.dataset_id, "dataset_version": dataset[0].get("dataset_version", "synthetic-v1.0.0"), "status": "queued", "progress": 0,
+        "configuration": {"top_k": payload.top_k, "importance": payload.importance, "generate_answers": payload.generate_answers, "generation_model": get_model_for_importance(payload.importance) if payload.generate_answers else None, "judge": payload.judge, "smoke_test": payload.smoke_test, "retrieval_model": "sentence-transformers/all-MiniLM-L6-v2", "retrieval": "Supabase hybrid_search_candidates + RRF", "query_rewrite": False, "evaluator_versions": {"deterministic": "evaluation.metrics/v1", "ragas": "0.4.4 optional", "deepeval": "4.3.7 optional"}}}).execute().data or []
+    if not inserted: raise HTTPException(503, "Could not create evaluation run.")
+    run_id = inserted[0]["id"]
+    background_tasks.add_task(_run_evaluation_job, run_id, user["id"], db, payload)
+    return {"run_id": run_id, "status": "queued", "case_count": len(dataset)}
+
+
+@app.get("/api/v1/evaluations/runs")
+def list_evaluation_runs(user: Annotated[dict, Depends(current_user)], db: Annotated[Client, Depends(user_db)]):
+    rows = db.table("evaluation_runs").select("id,dataset_id,dataset_version,status,progress,configuration,summary,error_type,created_at,started_at,finished_at").eq("user_id", user["id"]).order("created_at", desc=True).limit(50).execute().data or []
+    return {"items": rows}
+
+
+@app.get("/api/v1/evaluations/runs/{run_id}")
+def evaluation_run(run_id: UUID, user: Annotated[dict, Depends(current_user)], db: Annotated[Client, Depends(user_db)]):
+    rows = db.table("evaluation_runs").select("*").eq("id", str(run_id)).eq("user_id", user["id"]).limit(1).execute().data or []
+    if not rows: raise HTTPException(404, "Evaluation run not found.")
+    return rows[0]
+
+
+@app.get("/api/v1/evaluations/runs/{run_id}/cases")
+def evaluation_cases(run_id: UUID, user: Annotated[dict, Depends(current_user)], db: Annotated[Client, Depends(user_db)], limit: int = Query(100, ge=1, le=200)):
+    owns = db.table("evaluation_runs").select("id").eq("id", str(run_id)).eq("user_id", user["id"]).limit(1).execute().data or []
+    if not owns: raise HTTPException(404, "Evaluation run not found.")
+    rows = db.table("evaluation_case_results").select("case_id,category,result,created_at").eq("run_id", str(run_id)).eq("user_id", user["id"]).order("case_id").limit(limit).execute().data or []
+    return {"items": rows}
+
+
+@app.get("/api/v1/evaluations/compare")
+def compare_evaluation_runs(left: UUID, right: UUID, user: Annotated[dict, Depends(current_user)], db: Annotated[Client, Depends(user_db)]):
+    from evaluation.report import compare
+    rows = db.table("evaluation_runs").select("id,summary").eq("user_id", user["id"]).in_("id", [str(left), str(right)]).execute().data or []
+    indexed = {row["id"]: row.get("summary") for row in rows}
+    if str(left) not in indexed or str(right) not in indexed: raise HTTPException(404, "Both evaluation runs must belong to this account.")
+    if not indexed[str(left)] or not indexed[str(right)]: raise HTTPException(409, "Both runs must be complete before comparison.")
+    return compare(indexed[str(left)], indexed[str(right)])
+
+
+@app.get("/api/v1/evaluations/runs/{run_id}/export")
+def export_evaluation(run_id: UUID, user: Annotated[dict, Depends(current_user)], db: Annotated[Client, Depends(user_db)], format: Literal["json", "csv"] = "json"):
+    from fastapi.responses import JSONResponse, Response
+    report = evaluation_run(run_id, user, db).get("summary")
+    if not report: raise HTTPException(409, "Evaluation run is not complete.")
+    cases = evaluation_cases(run_id, user, db, 200)["items"]
+    report = {**report, "per_example": [row["result"] for row in cases]}
+    if format == "json": return JSONResponse(report, headers={"Content-Disposition": f'attachment; filename="evaluation-{run_id}.json"'})
+    import csv, io
+    output = io.StringIO(); fields=["id","category","groundedness","answer_correctness","total_latency_ms","error"]
+    writer=csv.DictWriter(output,fieldnames=fields); writer.writeheader()
+    for row in report.get("per_example",[]): writer.writerow({field:row.get(field) for field in fields})
+    return Response(output.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="evaluation-{run_id}.csv"'})
