@@ -13,6 +13,7 @@ if __package__ in (None, ""):
 from DATABASE.client_opt import get_supabase_client
 from LLM_GATEWAY.gateway import get_chat_model
 from LLM_GATEWAY.hf_model import get_hf_embeddings
+from security.guardrails import redact_sensitive_text, sanitize_documents
 from _prompt import (
     CONTEXT_TOKEN_BUDGET,
     RETRIEVAL_PROMPT,
@@ -38,7 +39,8 @@ def rewrite_retrieval_query(query: str, *, callbacks: Any = None) -> str:
         | StrOutputParser()
     )
     config = {"callbacks": callbacks} if callbacks is not None else None
-    rewritten_query = rewrite_chain.invoke({"query": query}, config=config).strip()
+    safe_query = redact_sensitive_text(query)
+    rewritten_query = rewrite_chain.invoke({"query": safe_query}, config=config).strip()
     if not rewritten_query:
         raise ValueError("The retrieval query rewrite returned an empty query.")
     return rewritten_query
@@ -153,6 +155,7 @@ def hybrid_search(
 
     for row in rows:
         metadata = dict(row["metadata"])
+        metadata.setdefault("source", "unknown")
         metadata["supabase_id"] = row["id"]
         if row["similarity"] is not None:
             metadata["similarity"] = row["similarity"]
@@ -251,7 +254,8 @@ class SupabaseRetriever(BaseRetriever):
             match_count=self.k,
             callbacks=run_manager.get_child(),
         )
-        return fit_context_to_token_budget(documents)
+        fitted = fit_context_to_token_budget(documents)
+        return sanitize_documents(fitted)
 
 
 __all__ = [

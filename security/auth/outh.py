@@ -30,7 +30,9 @@ def verify_email_callback(client: Client, callback_url: str) -> dict[str, Any]:
             {"token_hash": token_hash, "type": token_type}
         )
     except Exception as exc:
-        raise HTTPException(status_code=400, detail="Email verification link is invalid or expired.") from exc
+        raise HTTPException(
+            status_code=400, detail="Email verification link is invalid or expired."
+        ) from exc
 
     return {"verified": True, "user": response.user, "session": response.session}
 
@@ -38,4 +40,6 @@ def verify_email_callback(client: Client, callback_url: str) -> dict[str, Any]:
 def require_verified_email(user: Any) -> None:
     """Reject an authenticated Supabase user whose email is not verified."""
     if not getattr(user, "email_confirmed_at", None):
-        raise HTTPException(status_code=403, detail="Verify your email before continuing.")
+        raise HTTPException(
+            status_code=403, detail="Verify your email before continuing."
+        )

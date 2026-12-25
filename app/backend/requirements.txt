@@ -7,6 +7,8 @@ pydantic>=2.8
 python-dotenv>=1.0
 langchain-classic
 langchain-core
+jinja2
+scrubadub>=2.0,<3
 langchain-groq
 langchain-community
 langchain-text-splitters

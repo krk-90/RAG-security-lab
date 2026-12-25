@@ -12,6 +12,7 @@ from langchain_classic.chains.combine_documents import create_stuff_documents_ch
 from langchain_core.callbacks import (
     BaseCallbackHandler,
 )
+from langchain_core.prompts import PromptTemplate
 
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -31,6 +32,7 @@ from LLM_GATEWAY.gateway import (
     get_model_for_importance,
 )
 from RAG.retrival import RETRIEVAL_IMPORTANCE, SupabaseRetriever, count_context_tokens
+from security.guardrails import redact_sensitive_text
 
 __all__ = ["get_supabase_client"]
 
@@ -150,7 +152,14 @@ def get_rag_chain(
     )
     retriever = SupabaseRetriever(k=k)
 
-    combine_docs_chain = create_stuff_documents_chain(llm_model, RAG_PROMPT)
+    document_prompt = PromptTemplate.from_template(
+        "Document ID: {supabase_id}\nSource: {source}\nContent:\n{page_content}"
+    )
+    combine_docs_chain = create_stuff_documents_chain(
+        llm_model,
+        RAG_PROMPT,
+        document_prompt=document_prompt,
+    )
     rag_chain = create_retrieval_chain(retriever, combine_docs_chain)
     return rag_chain
 
@@ -166,23 +175,24 @@ def ask(
     started_at = datetime.now(timezone.utc).isoformat()
     total_start = time.perf_counter()
 
-    result = rag_chain.invoke({"input": query}, config={"callbacks": [callback]})
+    safe_query = redact_sensitive_text(query)
+    result = rag_chain.invoke({"input": safe_query}, config={"callbacks": [callback]})
 
     total_ms = round((time.perf_counter() - total_start) * 1000, 2)
-    answer = result["answer"]
+    answer = redact_sensitive_text(result["answer"])
     context_docs = result.get("context", [])
 
     retrieved = [
         {
-            "source": doc.metadata.get("source", "unknown"),
+            "source": redact_sensitive_text(doc.metadata.get("source", "unknown")),
             "page": doc.metadata.get("page"),
-            "snippet": doc.page_content[:200],
+            "snippet": redact_sensitive_text(doc.page_content[:200]),
         }
         for doc in context_docs
     ]
 
     trace = {
-        "query": query,
+        "query": safe_query,
         "answer": answer,
         "importance": importance,
         "retrieval_model": get_model_for_importance(RETRIEVAL_IMPORTANCE),

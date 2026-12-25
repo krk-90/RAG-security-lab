@@ -37,6 +37,12 @@ create policy "Insert own documents"
     to authenticated
     with check (auth.uid() = user_id);
 
+drop policy if exists "Delete own documents" on public.documents;
+create policy "Delete own documents"
+    on public.documents for delete
+    to authenticated
+    using (auth.uid() = user_id);
+
 drop function if exists public.match_documents(vector, integer);
 drop function if exists public.hybrid_search_documents(text, vector, integer);
 
@@ -107,6 +113,6 @@ as $function$
     order by search_type, result_rank, id;
 $function$;
 
-grant select, insert on public.documents to authenticated, service_role;
+grant select, insert, delete on public.documents to authenticated, service_role;
 grant execute on function public.hybrid_search_candidates(text, vector, integer)
     to authenticated, service_role;

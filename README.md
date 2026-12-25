@@ -145,6 +145,8 @@ CORS_ORIGINS=http://localhost:5173
 
 The API requires the Supabase **anon/public key** and validates each user's access token. It forwards that JWT to PostgREST so RLS applies to document reads, writes, and retrieval. Do not use a service-role key in the API or frontend.
 
+Apply [`supabase/migrations/202612250001_chat_history_rls.sql`](./supabase/migrations/202612250001_chat_history_rls.sql) in the Supabase SQL Editor. It enables owner-only document deletion and creates RLS-protected chat sessions and messages. Uploaded chunks are grouped by a per-upload ID stored in their metadata; deleting a file removes all of its chunks.
+
 Start the API from the repository root:
 
 ```bash
@@ -171,9 +173,14 @@ Set `VITE_API_URL`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY` in `app/fr
 | GET | `/api/health` | Health check |
 | GET | `/api/v1/me` | Authenticated identity |
 | GET | `/api/v1/documents` | Current user's document chunks |
+| DELETE | `/api/v1/documents?document_key=...` | Delete one uploaded file and all its chunks |
 | POST | `/api/v1/documents/upload` | Validate, chunk, embed, and ingest a file |
-| POST | `/api/v1/chat` | User-scoped RAG chat |
+| POST | `/api/v1/chat` | User-scoped RAG chat; saves messages to a session |
+| GET | `/api/v1/chat/sessions` | List the current user's saved chats |
+| GET | `/api/v1/chat/sessions/{session_id}` | Load a saved chat and its messages |
+| DELETE | `/api/v1/chat/sessions/{session_id}` | Delete a saved chat and its messages |
+| GET | `/api/v1/activity` | List this user's document and chat activity |
 | GET | `/api/v1/security/overview` | API security controls |
 
-The dashboard includes sign-in/sign-up, overview, document management, RAG chat with retrieved source snippets, security controls, and planned attack-lab exercises. The security screen describes implemented controls; it is not a claim that penetration testing has been completed.
+The dashboard includes sign-in/sign-up, overview, document management with whole-file deletion, RAG chat with retrieved source snippets, saved chat history, security controls, and planned attack-lab exercises. The security screen describes implemented controls; it is not a claim that penetration testing has been completed.
 
