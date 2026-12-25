@@ -16,6 +16,14 @@ Routes:
 - `DELETE /api/v1/chat/sessions/{session_id}`
 - `GET /api/v1/activity`
 - `GET /api/v1/security/overview`
+- `POST /api/v1/security/experiments/run`
+
+Security experiment probes are authenticated and rate limited. Prompt injection
+and retrieval manipulation checks use isolated in-memory fixtures and do not add
+chat history or modify indexed documents. The cross-account check accepts a
+document UUID from a separate controlled account and checks visibility using the
+caller JWT and existing RLS policies. Model probe results are heuristic signals,
+not a complete security certification.
 
 Apply `supabase/migrations/202612250001_chat_history_rls.sql` in the Supabase SQL
 Editor before using saved chat history. It creates per-user chat and activity
